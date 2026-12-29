@@ -1,0 +1,10 @@
+/target
+/dist
+/helper/bin
+/helper/obj
+/tts
+.session*
+.env
+.plan.md
+# lisensi model melarang penyebaran ulang
+/assets/*.vrm

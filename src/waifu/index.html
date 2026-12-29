@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="id">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Ruka</title>
+<style>
+@font-face{font-family:Fredoka;src:url(/fredoka.woff2) format("woff2");font-weight:300 700}
+*{box-sizing:border-box}
+body{margin:0;height:100dvh;display:flex;flex-direction:column;align-items:center;font:400 17px/1.5 Fredoka,system-ui,sans-serif;color:#5b2a40;background:linear-gradient(#eaf5ff,#ffe1ea)}
+#ruka{flex:1;min-height:0;width:100%;touch-action:none;cursor:grab}
+#ruka:active{cursor:grabbing}
+main{width:min(660px,100%);padding:0 16px 12px}
+#say{position:relative;background:#fff;border-radius:24px;padding:14px 22px;min-height:62px;max-height:28dvh;overflow:auto;white-space:pre-wrap;box-shadow:0 6px 20px #e78aa833}
+#say:empty{visibility:hidden}
+form{display:flex;align-items:center;gap:8px;margin-top:26px;padding:7px;background:#fff;border:3px solid #ffc4d4;border-radius:999px;box-shadow:0 8px 24px #e78aa840}
+form:focus-within{border-color:#f58fae}
+input{flex:1;min-width:0;font:inherit;padding:9px 8px 9px 18px;border:0;background:none;color:inherit;outline:0}
+input::placeholder{color:#a2687e;opacity:1}
+button{position:relative;display:flex;align-items:center;gap:7px;font:inherit;font-weight:600;padding:9px 18px;border:0;border-radius:999px;color:inherit;cursor:pointer;transition:transform .2s cubic-bezier(.3,1.8,.5,1),background .2s}
+button:hover{transform:translateY(-2px)}
+button:active{transform:scale(.94)}
+button:disabled{cursor:default;transform:none;color:#5b2a4099}
+svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+#mic{background:#c9ebfa}
+#mic.on{background:#ffe3a3;animation:pulse 1.2s infinite}
+#send{background:#ffb1c6}
+/* bunny ears: up when she is ready for you, folded while she is busy */
+.ears{position:relative}
+.ears::before,.ears::after{content:"";position:absolute;z-index:-1;bottom:calc(100% - 9px);left:calc(50% - 20px);width:15px;height:31px;border-radius:50% 50% 40% 40%;background:radial-gradient(ellipse at 50% 58%,#ff9db8 36%,#fff 40%);box-shadow:0 0 0 2.5px #ffb1c6;transform-origin:50% 100%;rotate:-10deg;transition:rotate .35s cubic-bezier(.3,1.8,.5,1)}
+.ears::after{left:calc(50% + 5px);rotate:10deg}
+.ears:hover::before{rotate:-24deg}
+.ears:hover::after{rotate:24deg}
+.ears:has(:disabled)::before{rotate:-68deg}
+.ears:has(:disabled)::after{rotate:68deg}
+form{isolation:isolate}
+:focus-visible{outline:3px solid #d6457a;outline-offset:2px}
+input:focus-visible{outline:0}
+@keyframes pulse{50%{box-shadow:0 0 0 7px #ffe3a388}}
+#mute{position:fixed;top:14px;right:14px;width:46px;height:46px;padding:0;justify-content:center;background:#fff;box-shadow:0 4px 14px #e78aa840}
+#mute[aria-pressed=false] .off,#mute[aria-pressed=true] .on{display:none}
+#warn{margin:8px 0 0;text-align:center;font-size:12px;color:#b0234a}
+#warn:empty{display:none}
+#credit{margin:10px 0 0;text-align:center;font-size:13px;color:#8a4a63}
+@media(max-width:480px){body{font-size:15px}main{padding:0 10px 8px}#say{padding:10px 16px;min-height:48px;border-radius:18px}form{gap:5px;margin-top:22px;padding:5px}form button{padding:8px 12px}form svg{display:none}input{padding:8px 4px 8px 12px}#mute{top:8px;right:8px;width:38px;height:38px}#credit{margin-top:6px;font-size:12px}}
+@media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
+</style>
+
+<canvas id="ruka" data-e="smile" tabindex="0" role="img" aria-label="Ruka, karakter 3D. Panah kiri dan kanan memutar, atas dan bawah mengatur jarak."></canvas>
+
+<button id="mute" aria-pressed="false" aria-label="Bisukan" title="Bisukan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5Z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
+<main>
+ <div id="say" aria-live="polite" data-ja="やっと来てくれた！私、ルカだよ。今日は私とおしゃべりしようね。">Akhirnya datang juga! Aku Ruka. Hari ini kamu ngobrolnya sama aku, ya.</div>
+ <form id="form">
+  <input id="text" aria-label="Pesan untuk Ruka" placeholder="Tulis pesan…" maxlength="3000" autocomplete="off" autofocus>
+  <button type="button" id="mic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span>Bicara</span></button>
+  <span class="ears"><button id="send"><span>Kirim</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20S4 15 4 9.2A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 8 2.2C20 15 12 20 12 20Z"/></svg></button></span>
+ </form>
+ <p id="warn" role="status"></p>
+ <p id="credit">Suara: VOICEVOX:{{VOICE}}</p>
+</main>
+
+<script>
+const $ = id => document.getElementById(id), ruka = $('ruka')
+let muted = false, stopTalk = () => {}
+const feel = e => ruka.dataset.e = e
+
+// A reply is voiced sentence by sentence, so she starts as soon as the first is ready while the next one is being made.
+function pieces(text) {
+  const out = []
+  for (const s of text.match(/[^。！？!?\n]+[。！？!?」』）)]*/g) ?? [])
+    if (out.length && out.at(-1).length < (out.length === 1 ? 8 : 60)) out[out.length - 1] += s; else out.push(s)
+  return out
+}
+
+let ctx
+async function speak(text, emotion) {
+  stopTalk()
+  if (muted) return
+  let live = true, frame, src
+  const done = stopTalk = () => { live = false; cancelAnimationFrame(frame); src?.stop(); ruka.classList.remove('talking'); stopTalk = () => {} }
+  let queue = Promise.resolve()
+  const clips = pieces(text).map(t => queue = queue.then(async () => {
+    if (!live) return
+    const r = await post('/speak', { text: t, emotion })
+    $('warn').textContent = ''
+    return ctx.decodeAudioData(await r.arrayBuffer())
+  }))
+  clips.forEach(c => c.catch(() => {}))                 // a failure is handled when its turn comes, below
+  const meter = ctx.createAnalyser(), wave = new Float32Array(meter.fftSize = 1024)
+  meter.connect(ctx.destination)
+  const lips = () => {
+    meter.getFloatTimeDomainData(wave)
+    const loud = Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length)
+    ruka.mouth = Math.min(15, 2 + loud * 70)
+    frame = requestAnimationFrame(lips)
+  }
+  try {
+    for (const clip of clips) {
+      const buffer = await clip
+      if (!live || !buffer) return                      // muted or replaced while loading
+      src = ctx.createBufferSource()
+      src.buffer = buffer; src.connect(meter)
+      const ended = new Promise(ok => src.onended = ok)
+      src.start()
+      if (!ruka.classList.contains('talking')) { ruka.classList.add('talking'); lips() }
+      await ended
+      if (!live) return
+    }
+  } finally { if (live) done() }
+}
+
+// She shows Indonesian and speaks Japanese. Without a voice the text is enough, so a failure is only a small note.
+const noVoice = e => { console.warn('Suara gagal:', e); $('warn').textContent = e.message }
+function act(emotion, id, ja) {
+  feel(emotion); $('say').textContent = id
+  speak(ja, emotion).catch(noVoice)
+}
+
+async function post(url, body) {
+  const audio = body instanceof Blob
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': audio ? 'application/octet-stream' : 'application/json' }, body: audio ? body : JSON.stringify(body) })
+  if (!r.ok) throw Error((await r.json()).error)
+  return r
+}
+
+$('form').onsubmit = async ev => {
+  ev.preventDefault()
+  const text = $('text').value.trim()
+  if (!text || $('send').disabled || $('mic').disabled) return
+  stopTalk()
+  ctx ??= new AudioContext(); ctx.resume()              // browsers only allow sound after a click or Enter
+  $('send').disabled = $('mic').disabled = true
+  ruka.classList.add('thinking'); feel('neutral'); $('say').textContent = ''
+  try {
+    const r = await (await post('/chat', { text })).json()
+    $('text').value = ''
+    act(r.emotion, r.id, r.ja)
+  } catch (e) {
+    feel('cry'); $('say').textContent = 'Gagal menjawab: ' + e.message
+  }
+  ruka.classList.remove('thinking')
+  $('send').disabled = $('mic').disabled = false
+  $('text').focus()
+}
+// The greeting is on screen from the start, but browsers only allow sound after a click or key press, so she says it then.
+const hello = $('say').textContent, waiting = new AbortController()
+const greet = () => {
+  waiting.abort()
+  if ($('say').textContent !== hello) return            // the click already made her say something else
+  ctx ??= new AudioContext(); ctx.resume()
+  speak($('say').dataset.ja, 'smile').catch(noVoice)
+}
+for (const e of ['pointerup', 'keydown']) addEventListener(e, greet, { signal: waiting.signal })
+
+// Clicking her gets a fixed reaction, so it never spends the Claude quota.
+const POKE = {
+  head: ['blush', 'Eh, kok kepalaku dielus? Ya, boleh sih, sebentar aja.', 'えっ、なんで頭なでるの？まあ、ちょっとだけならいいけど。'],
+  cheek: ['jealous', 'Ih, pipiku jangan dicubit!', 'もう、ほっぺつねらないでよ！'],
+  ear: ['surprised', 'Hei, telingaku jangan ditarik!', 'ちょっと、耳は引っ張らないで！'],
+  hand: ['laugh', 'Tos! Hehe.', 'ハイタッチ！えへへ。'],
+}
+let nextPoke = 0
+ruka.addEventListener('poke', ({ detail }) => {
+  if (!POKE[detail] || $('send').disabled || $('mic').disabled || stopMic || ruka.classList.contains('talking') || Date.now() < nextPoke) return
+  nextPoke = Date.now() + 2500
+  ctx ??= new AudioContext(); ctx.resume()
+  act(...POKE[detail])
+})
+
+$('mute').onclick = () => {
+  muted = !muted; $('mute').setAttribute('aria-pressed', muted)
+  if (muted) stopTalk()
+}
+
+// Records until you stop talking (or click again), then the server transcribes it.
+const LOUD = 0.02, PAUSE = 1500                         // raise LOUD in a noisy room
+let stopMic = null
+const micOn = on => { $('mic').classList.toggle('on', on); $('mic').lastElementChild.textContent = on ? 'Selesai' : 'Bicara' }
+$('mic').onclick = async () => {
+  if (stopMic) return stopMic()
+  stopTalk()
+  ctx ??= new AudioContext(); ctx.resume()
+  $('mic').disabled = true
+  let text = ''
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+    const rec = new MediaRecorder(stream), chunks = [], meter = ctx.createAnalyser(), wave = new Float32Array(meter.fftSize)
+    const input = ctx.createMediaStreamSource(stream); input.connect(meter)
+    const ended = new Promise((ok, no) => { rec.onstop = ok; rec.onerror = e => no(e.error || Error('perekam berhenti')) })
+    rec.ondataavailable = e => chunks.push(e.data)
+    rec.start()
+    stopMic = () => { if (rec.state !== 'inactive') rec.stop() }
+    $('mic').disabled = false; micOn(true); $('say').textContent = 'Aku dengerin…'
+    const start = Date.now(); let heard = 0
+    const watch = setInterval(() => {
+      meter.getFloatTimeDomainData(wave)
+      const now = Date.now()
+      if (Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length) > LOUD) heard = now
+      if (now - start > 30000 || now - (heard || start + 6500) > PAUSE) stopMic()   // 8s if nothing is heard
+    }, 100)
+    try { await ended } finally { clearInterval(watch); input.disconnect(); stream.getTracks().forEach(t => t.stop()) }
+    $('mic').disabled = true; micOn(false); $('say').textContent = ''; ruka.classList.add('thinking')
+    text = (await (await post('/listen', new Blob(chunks))).json()).text
+    if (!text) $('say').textContent = 'Aku nggak denger apa-apa. Coba lagi, ya.'
+  } catch (e) {
+    $('say').textContent = e.name === 'NotAllowedError' ? 'Izinkan mikrofon untuk halaman ini dulu, ya.' : e.name === 'NotFoundError' ? 'Mikrofonnya tidak ketemu.' : 'Mikrofon gagal: ' + e.message
+  }
+  stopMic = null; $('mic').disabled = false; micOn(false); ruka.classList.remove('thinking')
+  if (text) { $('text').value = text; $('form').requestSubmit() }
+}
+if (/^#(neutral|smile|laugh|blush|jealous|surprised|cry)$/.test(location.hash)) feel(location.hash.slice(1))
+</script>
+<script type="importmap">{"imports":{"three":"/three.module.js"}}</script>
+<script type="module" src="/ruka.js"></script>
+</html>
