@@ -43,6 +43,18 @@ pub fn touch_heartbeat() {
     let _ = std::fs::write(heartbeat_path(), secs.to_string());
 }
 
+/// Touches the heartbeat every second from its own thread. A minimized window is not
+/// repainted, so doing this while painting made the helper think the app was closed.
+#[cfg(windows)]
+pub fn keep_heartbeat() {
+    std::thread::spawn(|| {
+        loop {
+            touch_heartbeat();
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
+    });
+}
+
 #[cfg(windows)]
 pub fn spawn_helper() -> Result<(), String> {
     use std::ffi::OsStr;

@@ -6,7 +6,8 @@
 <style>
 @font-face{font-family:Fredoka;src:url(/fredoka.woff2) format("woff2");font-weight:300 700}
 *{box-sizing:border-box}
-body{margin:0;height:100dvh;display:flex;flex-direction:column;align-items:center;font:400 17px/1.5 Fredoka,system-ui,sans-serif;color:#5b2a40;background:linear-gradient(#eaf5ff,#ffe1ea)}
+html{background:linear-gradient(#eaf5ff,#ffe1ea)}
+body{margin:0;overflow:hidden;border:1.5px solid #ffc4d4;border-radius:18px;height:100dvh;display:flex;flex-direction:column;align-items:center;font:400 17px/1.5 Fredoka,system-ui,sans-serif;color:#5b2a40;background:linear-gradient(#eaf5ff,#ffe1ea)}
 #ruka{flex:1;min-height:0;width:100%;touch-action:none;cursor:grab}
 #ruka:active{cursor:grabbing}
 main{width:min(660px,100%);padding:0 16px 12px}
@@ -36,18 +37,16 @@ form{isolation:isolate}
 :focus-visible{outline:3px solid #d6457a;outline-offset:2px}
 input:focus-visible{outline:0}
 @keyframes pulse{50%{box-shadow:0 0 0 7px #ffe3a388}}
-#mute{position:fixed;top:14px;right:14px;width:46px;height:46px;padding:0;justify-content:center;background:#fff;box-shadow:0 4px 14px #e78aa840}
-#mute[aria-pressed=false] .off,#mute[aria-pressed=true] .on{display:none}
 #warn{margin:8px 0 0;text-align:center;font-size:12px;color:#b0234a}
 #warn:empty{display:none}
-#credit{margin:10px 0 0;text-align:center;font-size:13px;color:#8a4a63}
-@media(max-width:480px){body{font-size:15px}main{padding:0 10px 8px}#say{padding:10px 16px;min-height:48px;border-radius:18px}form{gap:5px;margin-top:22px;padding:5px}form button{padding:8px 12px}form svg{display:none}input{padding:8px 4px 8px 12px}#mute{top:8px;right:8px;width:38px;height:38px}#credit{margin-top:6px;font-size:12px}}
+@media(max-width:480px){body{font-size:15px}main{padding:0 10px 8px}#say{padding:10px 16px;min-height:48px;border-radius:18px}form{gap:5px;margin-top:22px;padding:5px}form button{padding:8px 12px}form svg{display:none}input{padding:8px 4px 8px 12px}}
+/* a quarter of the screen: leave as much height as possible to her */
+@media(max-height:420px){main{padding-bottom:5px}#say{min-height:0;padding:6px 14px;font-size:13px}form{margin-top:17px;padding:3px}input,form button{padding-top:5px;padding-bottom:5px}#warn{margin-top:3px;font-size:11px}}
 @media(prefers-reduced-motion:reduce){*,::before,::after{animation:none!important;transition:none!important}}
 </style>
 
 <canvas id="ruka" data-e="smile" tabindex="0" role="img" aria-label="Ruka, karakter 3D. Panah kiri dan kanan memutar, atas dan bawah mengatur jarak."></canvas>
 
-<button id="mute" aria-pressed="false" aria-label="Bisukan" title="Bisukan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5Z"/><path class="on" d="M15.5 9a4.2 4.2 0 0 1 0 6M18 6.5a7.8 7.8 0 0 1 0 11"/><path class="off" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
 <main>
  <div id="say" aria-live="polite" data-ja="やっと来てくれた！私、ルカだよ。今日は私とおしゃべりしようね。">Akhirnya datang juga! Aku Ruka. Hari ini kamu ngobrolnya sama aku, ya.</div>
  <form id="form">
@@ -56,12 +55,14 @@ input:focus-visible{outline:0}
   <span class="ears"><button id="send"><span>Kirim</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20S4 15 4 9.2A4.2 4.2 0 0 1 12 7a4.2 4.2 0 0 1 8 2.2C20 15 12 20 12 20Z"/></svg></button></span>
  </form>
  <p id="warn" role="status"></p>
- <p id="credit">Suara: VOICEVOX:{{VOICE}}</p>
 </main>
 
 <script>
 const $ = id => document.getElementById(id), ruka = $('ruka')
-let muted = false, stopTalk = () => {}
+// She answers in text only. Before turning this on, put the credit line that VOICEVOX asks for back on the page:
+// "VOICEVOX:" and the character's name, see voice() in mod.rs.
+const VOICE = false
+let stopTalk = () => {}
 const feel = e => ruka.dataset.e = e
 
 // A reply is voiced sentence by sentence, so she starts as soon as the first is ready while the next one is being made.
@@ -75,7 +76,7 @@ function pieces(text) {
 let ctx
 async function speak(text, emotion) {
   stopTalk()
-  if (muted) return
+  if (!VOICE) return
   let live = true, frame, src
   const done = stopTalk = () => { live = false; cancelAnimationFrame(frame); src?.stop(); ruka.classList.remove('talking'); stopTalk = () => {} }
   let queue = Promise.resolve()
@@ -97,7 +98,7 @@ async function speak(text, emotion) {
   try {
     for (const clip of clips) {
       const buffer = await clip
-      if (!live || !buffer) return                      // muted or replaced while loading
+      if (!live || !buffer) return                      // replaced while loading
       src = ctx.createBufferSource()
       src.buffer = buffer; src.connect(meter)
       const ended = new Promise(ok => src.onended = ok)
@@ -128,7 +129,7 @@ $('form').onsubmit = async ev => {
   const text = $('text').value.trim()
   if (!text || $('send').disabled || $('mic').disabled) return
   stopTalk()
-  ctx ??= new AudioContext(); ctx.resume()              // browsers only allow sound after a click or Enter
+  if (VOICE) { ctx ??= new AudioContext(); ctx.resume() }   // browsers only allow sound after a click or Enter
   $('send').disabled = $('mic').disabled = true
   ruka.classList.add('thinking'); feel('neutral'); $('say').textContent = ''
   try {
@@ -147,6 +148,7 @@ const hello = $('say').textContent, waiting = new AbortController()
 const greet = () => {
   waiting.abort()
   if ($('say').textContent !== hello) return            // the click already made her say something else
+  if (!VOICE) return
   ctx ??= new AudioContext(); ctx.resume()
   speak($('say').dataset.ja, 'smile').catch(noVoice)
 }
@@ -163,14 +165,9 @@ let nextPoke = 0
 ruka.addEventListener('poke', ({ detail }) => {
   if (!POKE[detail] || $('send').disabled || $('mic').disabled || stopMic || ruka.classList.contains('talking') || Date.now() < nextPoke) return
   nextPoke = Date.now() + 2500
-  ctx ??= new AudioContext(); ctx.resume()
+  if (VOICE) { ctx ??= new AudioContext(); ctx.resume() }
   act(...POKE[detail])
 })
-
-$('mute').onclick = () => {
-  muted = !muted; $('mute').setAttribute('aria-pressed', muted)
-  if (muted) stopTalk()
-}
 
 // Records until you stop talking (or click again), then the server transcribes it.
 const LOUD = 0.02, PAUSE = 1500                         // raise LOUD in a noisy room

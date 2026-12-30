@@ -266,7 +266,7 @@ fn handle(mut req: Request) {
     let json_ok = header(&req, "Content-Type") == "application/json";
     let (code, mime, body): (u16, &str, Vec<u8>) = match (req.method().clone(), req.url()) {
         _ if !host_ok => (403, "text/plain", "forbidden".into()),
-        (Method::Get, "/") => (200, "text/html; charset=utf-8", include_str!("index.html").replace("{{VOICE}}", voice().0).into()),
+        (Method::Get, "/") => (200, "text/html; charset=utf-8", include_str!("index.html").into()),
         (Method::Get, "/ruka.js") => (200, "text/javascript", include_str!("ruka.js").into()),
         (Method::Get, "/three.module.js") => (200, "text/javascript", include_str!("vendor/three.module.js").into()),
         (Method::Get, "/three.core.js") => (200, "text/javascript", include_str!("vendor/three.core.js").into()),

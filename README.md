@@ -9,7 +9,7 @@ Satu aplikasi Windows: dashboard suhu CPU/GPU, baterai, dan waktu main, plus Ruk
 | Windows 10/11 64-bit | semuanya | - | - |
 | WebView2 Runtime | panel Ruka | sudah ada di Windows 11; Windows 10: [unduh](https://developer.microsoft.com/microsoft-edge/webview2/) | sidebar menampilkan pesan dan alamat untuk dibuka di browser |
 | Claude Code (`claude.exe`) | obrolan | PowerShell: `irm https://claude.ai/install.ps1 \| iex`, lalu jalankan `claude` sekali untuk login | chat menjawab "claude tidak ditemukan" |
-| VOICEVOX | suara | [voicevox.hiroshiba.jp](https://voicevox.hiroshiba.jp/), biarkan aplikasinya terbuka | teks tetap tampil, ada catatan "tanpa suara" |
+| VOICEVOX | suara (sedang dimatikan) | tidak perlu dipasang. Untuk menyalakannya lagi, lihat `VOICE` di `src/waifu/index.html` | Ruka menjawab lewat teks |
 | uv | mikrofon (opsional) | `winget install astral-sh.uv` (Python diunduh otomatis oleh uv) | tombol Bicara memberi tahu Whisper belum terpasang |
 
 Pakai installer native Claude Code. Instalasi lewat npm (`claude.cmd`) tidak ditemukan oleh aplikasi.
@@ -48,7 +48,7 @@ Di Linux, `cargo run` menampilkan Ruka di panel kanan lewat WebKitGTK (jendela b
 - [ ] Ruka 3D tampil di sidebar, tidak terpotong, juga setelah resize, maximize, minimize, dan pada skala layar 125%/150%.
 - [ ] Klik Ruka (kepala, pipi, telinga, tangan), putar dengan drag, zoom dengan scroll.
 - [ ] Ketik pesan: dijawab. Tutup dan buka lagi: obrolan masih diingat.
-- [ ] VOICEVOX terbuka: ada suara dan mulut bergerak. Ditutup: teks tetap tampil dengan catatan "tanpa suara".
+- [ ] Ruka menjawab lewat teks, tanpa suara dan tanpa catatan "Tanpa suara".
 - [ ] Setelah `setup-voice.ps1`: tombol Bicara merekam (tanpa prompt izin) dan menulis ucapanmu.
 - [ ] Tanpa `claude.exe`: pesan error jelas.
 - [ ] Tutup aplikasi: `sensor-bridge.exe` berhenti sendiri beberapa detik kemudian (cek Task Manager).

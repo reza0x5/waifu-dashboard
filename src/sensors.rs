@@ -41,6 +41,12 @@ pub fn read_sample(path: &Path) -> Option<Sample> {
     serde_json::from_str(&text).ok()
 }
 
+/// Like `read_sample`, but skips a file left behind by a helper that is no longer running.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn read_fresh(path: &Path, now_ms: u64) -> Option<Sample> {
+    read_sample(path).filter(|s| s.is_fresh(now_ms))
+}
+
 /// Thresholds for a Ryzen laptop: green below 70, amber 70-90, red above 90.
 pub const TEMP_GREEN_BELOW: f32 = 70.0;
 pub const TEMP_RED_ABOVE: f32 = 90.0;
@@ -347,6 +353,8 @@ mod tests {
         let sample = read_sample(&path).unwrap();
         assert_eq!(sample.cpu_temp, Some(71.0));
         assert_eq!(sample.gpu_temp, Some(60.0));
+        assert!(read_fresh(&path, 1_000).is_some());
+        assert!(read_fresh(&path, 60_000).is_none(), "file lama jangan dipakai");
         std::fs::write(&path, "not json").unwrap();
         assert!(read_sample(&path).is_none());
         let _ = std::fs::remove_file(&path);
