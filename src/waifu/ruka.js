@@ -18,7 +18,23 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2))
 
 // ---------- model ----------
 const loader = new GLTFLoader()
-loader.register(parser => new VRMLoaderPlugin(parser))
+// Her 2048 px textures take about 235 MB unpacked, far more than this small panel can show, so they are shrunk on the way in.
+const MAX_TEXTURE = 1024
+async function shrink(image) {
+  const scale = MAX_TEXTURE / Math.max(image.width, image.height)
+  if (scale >= 1) return image
+  const small = await createImageBitmap(image, { resizeWidth: Math.round(image.width * scale), resizeHeight: Math.round(image.height * scale), resizeQuality: 'high', premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
+  image.close()
+  return small
+}
+loader.register(parser => {
+  const images = parser.textureLoader
+  if (images.isImageBitmapLoader) {
+    const load = images.load.bind(images)
+    images.load = (url, done, progress, fail) => load(url, image => shrink(image).then(done, fail), progress, fail)
+  }
+  return new VRMLoaderPlugin(parser)
+})
 let vrm
 try { vrm = (await loader.loadAsync('/waifu.vrm')).userData.vrm } catch (e) {
   say.textContent = 'Model assets/waifu.vrm gagal dimuat, tapi kita tetap bisa ngobrol.'
@@ -180,8 +196,10 @@ el.addEventListener('keydown', ev => {
 })
 
 // ---------- every frame ----------
+const FRAME = 1 / 32                                    // 30 fps: every second frame of a 60 Hz screen
 let now = 0, last = 0, blinkAt = 1, cheek = 0, gx = 0, gy = 0, tilt = 0, nod = 0, turn = 0, loud = 0, fidget = FIDGET[0], fidgetAt = 5
 renderer.setAnimationLoop(ms => {
+  if (ms / 1000 - last < FRAME) return
   const dt = Math.min(ms / 1000 - last, .05); last = ms / 1000; now += dt
   const thinking = el.classList.contains('thinking'), talking = el.classList.contains('talking')
   const mood = thinking ? THINKING : MOOD[el.dataset.e], idle = calm ? 0 : 1

@@ -11,6 +11,8 @@ pub struct Panel {
     view: WebView,
     _context: WebContext,
     bounds: (i32, i32, u32, u32),
+    #[cfg(windows)]
+    shown: bool,
 }
 
 impl Panel {
@@ -25,7 +27,7 @@ impl Panel {
         let home = format!("{url}/");
         let view = WebViewBuilder::new_with_web_context(&mut context)
             .with_url(&home)
-            .with_background_color((20, 15, 29, 255))
+            .with_background_color((234, 245, 255, 255))
             .with_bounds(bounds_rect((0, 0, 1, 1)))
             // Mikrofon diizinkan otomatis, jadi panel hanya boleh membuka halaman waifu.
             .with_navigation_handler(move |to| to.starts_with(&home))
@@ -55,7 +57,26 @@ impl Panel {
             view,
             _context: context,
             bounds: (0, 0, 1, 1),
+            #[cfg(windows)]
+            shown: true,
         })
+    }
+
+    /// Hides the panel while the window is minimized. WebView2 does not notice that by itself
+    /// and would keep drawing Ruka for nobody.
+    #[cfg(windows)]
+    pub fn set_shown(&mut self, shown: bool) {
+        use wry::{MemoryUsageLevel, WebViewExtWindows};
+        if shown == self.shown || self.view.set_visible(shown).is_err() {
+            return;
+        }
+        self.shown = shown;
+        // Only a hint, and old WebView2 versions do not have it.
+        let _ = self.view.set_memory_usage_level(if shown {
+            MemoryUsageLevel::Normal
+        } else {
+            MemoryUsageLevel::Low
+        });
     }
 
     /// Menempatkan panel di `rect` (satuan egui); hanya memanggil Windows kalau berubah.

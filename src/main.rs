@@ -14,23 +14,25 @@ use eframe::egui::{
     self, Align2, Color32, CornerRadius, FontFamily, FontId, Galley, Painter, Pos2, Rect, Sense,
     Shape, Stroke, StrokeKind, pos2, vec2,
 };
+use raw_window_handle::HasWindowHandle;
 
 use sensors::{Battery, Level, PowerState, Sample};
 
-const BG_TOP: Color32 = Color32::from_rgb(20, 15, 29);
-const BG_TOP_RIGHT: Color32 = Color32::from_rgb(31, 19, 39);
-const BG_BOTTOM: Color32 = Color32::from_rgb(24, 16, 31);
-const BG_BOTTOM_RIGHT: Color32 = Color32::from_rgb(42, 23, 48);
-const CARD: Color32 = Color32::from_rgb(34, 26, 46);
-const CARD_BORDER: Color32 = Color32::from_rgb(74, 49, 86);
-const TRACK: Color32 = Color32::from_rgb(49, 36, 64);
-const TEXT_DIM: Color32 = Color32::from_rgb(201, 169, 196);
-const TEXT_MUTED: Color32 = Color32::from_rgb(138, 111, 141);
-const PINK: Color32 = Color32::from_rgb(255, 126, 182);
-const GREEN: Color32 = Color32::from_rgb(126, 232, 200);
-const AMBER: Color32 = Color32::from_rgb(255, 217, 125);
-const RED: Color32 = Color32::from_rgb(255, 107, 142);
-const LAVENDER: Color32 = Color32::from_rgb(183, 148, 246);
+// The same light palette as src/waifu/index.html, so both halves look like one app. The colours
+// used for text are darker than their page versions: they have to be readable on white.
+const BG_TOP: Color32 = Color32::from_rgb(234, 245, 255);
+const BG_BOTTOM: Color32 = Color32::from_rgb(255, 225, 234);
+const CARD: Color32 = Color32::WHITE;
+const CARD_BORDER: Color32 = Color32::from_rgb(255, 196, 212);
+const TRACK: Color32 = Color32::from_rgb(255, 225, 234);
+const TEXT: Color32 = Color32::from_rgb(91, 42, 64);
+const TEXT_DIM: Color32 = Color32::from_rgb(138, 74, 99);
+const TEXT_MUTED: Color32 = Color32::from_rgb(162, 104, 126);
+const PINK: Color32 = Color32::from_rgb(214, 69, 122);
+const GREEN: Color32 = Color32::from_rgb(23, 128, 106);
+const AMBER: Color32 = Color32::from_rgb(168, 100, 0);
+const RED: Color32 = Color32::from_rgb(194, 38, 75);
+const LAVENDER: Color32 = Color32::from_rgb(122, 85, 199);
 
 const SIDEBAR_W: f32 = 360.0;
 const CLOCK_H: f32 = 36.0;
@@ -63,7 +65,6 @@ struct App {
     launch_error: Option<String>,
     last_poll: Instant,
     last_battery: Instant,
-    last_heartbeat: Instant,
     waifu_url: Option<String>,
     waifu_error: Option<String>,
     panel: Option<webview::Panel>,
@@ -88,7 +89,6 @@ impl App {
             launch_error: None,
             last_poll: now - Duration::from_secs(1),
             last_battery: now - Duration::from_secs(1),
-            last_heartbeat: now - Duration::from_secs(1),
             waifu_url,
             waifu_error,
             panel: None,
@@ -98,10 +98,13 @@ impl App {
         app
     }
 
-    fn open_panel(&mut self, cc: &eframe::CreationContext<'_>) {
+    fn open_panel(&mut self, window: &impl HasWindowHandle) {
         let Some(url) = &self.waifu_url else { return };
-        match webview::Panel::new(cc, url) {
-            Ok(panel) => self.panel = Some(panel),
+        match webview::Panel::new(window, url) {
+            Ok(panel) => {
+                self.panel = Some(panel);
+                self.waifu_error = None;
+            }
             Err(err) => self.waifu_error = Some(err),
         }
     }
@@ -109,17 +112,15 @@ impl App {
     fn startup(&mut self) {
         #[cfg(windows)]
         {
+            bridge::keep_heartbeat();
             // Helper may already be running from an earlier launch.
-            if let Some(sample) = sensors::read_sample(&bridge::sensors_path())
-                && sample.is_fresh(sensors::now_ms())
+            if let Some(sample) = sensors::read_fresh(&bridge::sensors_path(), sensors::now_ms())
                 && sample.error.is_none()
             {
                 self.apply_sample(sample);
                 self.status = SensorStatus::Active;
-                bridge::touch_heartbeat();
                 return;
             }
-            bridge::touch_heartbeat();
             self.launch_helper();
         }
         #[cfg(not(windows))]
@@ -136,7 +137,6 @@ impl App {
         self.launch_error = None;
         self.sample.error = None;
         bridge::touch_heartbeat();
-        self.last_heartbeat = Instant::now();
         match bridge::spawn_helper() {
             Ok(()) => self.status = SensorStatus::Starting,
             Err(err) => {
@@ -164,15 +164,12 @@ impl App {
         {
             if now.duration_since(self.last_poll) >= Duration::from_millis(300) {
                 self.last_poll = now;
-                if let Some(sample) = sensors::read_sample(&bridge::sensors_path())
+                if let Some(sample) =
+                    sensors::read_fresh(&bridge::sensors_path(), sensors::now_ms())
                     && sample.ts != self.sample.ts
                 {
                     self.apply_sample(sample);
                 }
-            }
-            if now.duration_since(self.last_heartbeat) >= Duration::from_secs(1) {
-                self.last_heartbeat = now;
-                bridge::touch_heartbeat();
             }
         }
 
@@ -196,7 +193,10 @@ impl App {
         if fresh {
             self.status = SensorStatus::Active;
         } else if let Some(launch) = self.launch {
-            if now.duration_since(launch) < Duration::from_secs(12) {
+            // Kalau sudah pasti gagal (misalnya UAC ditolak), pesannya tampil sekarang juga.
+            if self.launch_error.is_none()
+                && now.duration_since(launch) < Duration::from_secs(12)
+            {
                 self.status = SensorStatus::Starting;
             } else {
                 self.status = SensorStatus::Inactive;
@@ -208,17 +208,31 @@ impl App {
         } else {
             self.status = SensorStatus::Inactive;
         }
+        if self.status == SensorStatus::Inactive {
+            // Suhu terakhir jangan tampil seolah-olah masih berlaku.
+            self.sample.cpu_temp = None;
+            self.sample.gpu_temp = None;
+        }
     }
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let now = Instant::now();
-        self.tick(now);
-        webview::pump();
-        // ponytail: di Linux webview hanya bergerak saat GTK dipompa dari sini, jadi ~60 fps.
+    /// Runs before every `ui`, and also when eframe skips `ui`: the window is minimized or a
+    /// repaint came too late. The next frame is requested here, or the app would stop for good.
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.tick(Instant::now());
+        #[cfg(windows)]
+        if let Some(panel) = &mut self.panel {
+            panel.set_shown(ctx.input(|i| i.viewport().minimized) != Some(true));
+        }
+        // ponytail: di Linux webview hanya bergerak saat GTK dipompa dari `ui`, jadi ~60 fps.
         let frame_ms = if cfg!(windows) { 80 } else { 16 };
-        ui.ctx().request_repaint_after(Duration::from_millis(frame_ms));
+        ctx.request_repaint_after(Duration::from_millis(frame_ms));
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let now = Instant::now();
+        webview::pump();
 
         let session_secs = now.duration_since(self.session_start).as_secs();
         let elapsed = now.duration_since(self.session_start).as_secs_f32();
@@ -231,38 +245,11 @@ impl eframe::App for App {
                 paint_background(&painter, rect);
                 paint_petals(&painter, rect, elapsed);
 
-                let inner = rect.shrink(22.0);
-
-                let gap = 14.0;
-                let sidebar_w = SIDEBAR_W;
-                let left_w = (inner.width() - sidebar_w - gap).max(200.0);
-                let retry_h = if self.status == SensorStatus::Inactive {
-                    RETRY_H + gap
-                } else {
-                    0.0
-                };
-                let area = Rect::from_min_max(
-                    pos2(inner.min.x, inner.min.y),
-                    pos2(inner.min.x + left_w, inner.max.y - retry_h),
-                );
-                let sidebar =
-                    Rect::from_min_max(pos2(inner.max.x - sidebar_w, inner.min.y), inner.max);
-
-                let cw = ((area.width() - gap) * 0.5).max(120.0);
-                let ch = ((area.height() - gap) * 0.5).max(110.0);
-                let card = |col: usize, row: usize| {
-                    Rect::from_min_size(
-                        pos2(
-                            area.min.x + col as f32 * (cw + gap),
-                            area.min.y + row as f32 * (ch + gap),
-                        ),
-                        vec2(cw, ch),
-                    )
-                };
-
+                let inactive = self.status == SensorStatus::Inactive;
+                let at = arrange(rect, inactive);
                 paint_temp_card(
                     &painter,
-                    card(0, 0),
+                    at.cards[0],
                     "CPU",
                     self.sample.cpu_name.as_deref(),
                     self.sample.cpu_temp,
@@ -270,24 +257,81 @@ impl eframe::App for App {
                 );
                 paint_temp_card(
                     &painter,
-                    card(1, 0),
+                    at.cards[1],
                     "GPU",
                     self.sample.gpu_name.as_deref(),
                     self.sample.gpu_temp,
                     &self.gpu_hist,
                 );
-                paint_battery_card(&painter, card(0, 1), &self.battery);
-                paint_playtime_card(&painter, card(1, 1), session_secs);
-                if self.status == SensorStatus::Inactive {
-                    let row = Rect::from_min_max(
-                        pos2(area.min.x, inner.max.y - RETRY_H),
-                        pos2(area.max.x, inner.max.y),
-                    );
-                    self.retry_button(ui, &painter, row);
+                paint_battery_card(&painter, at.cards[2], &self.battery);
+                paint_playtime_card(&painter, at.cards[3], session_secs);
+                if inactive {
+                    self.retry_button(ui, &painter, at.retry);
                 }
-                self.sidebar(ui, &painter, sidebar);
+                paint_clock(&painter, at.clock);
+                if self.waifu_url.is_some() {
+                    self.ruka_switch(ui, &painter, at.clock, frame);
+                }
+                self.ruka(ui, &painter, at.ruka);
             });
     }
+}
+
+/// Where everything goes for one window size.
+struct Arranged {
+    clock: Rect,
+    cards: [Rect; 4],
+    /// Only free when `arrange` was asked to leave room for it.
+    retry: Rect,
+    ruka: Rect,
+}
+
+/// A wide window has the cards on the left and Ruka on the right. A narrow one (half a screen)
+/// has the cards in one row with Ruka below. A low one (a quarter) is a small version of the wide.
+fn arrange(window: Rect, with_retry: bool) -> Arranged {
+    let low = window.height() < 520.0;
+    let narrow = window.width() < 800.0;
+    let (margin, gap, clock_h) = if low || narrow { (12.0, 10.0, 30.0) } else { (22.0, 14.0, CLOCK_H) };
+    let all = window.shrink(margin);
+    let retry_h = if with_retry { RETRY_H + gap } else { 0.0 };
+    let (clock, area, ruka, columns);
+    if narrow && !low {
+        clock = Rect::from_min_size(all.min, vec2(all.width(), clock_h));
+        let cards_h = (all.height() * 0.18).clamp(112.0, 150.0);
+        area = Rect::from_min_size(pos2(all.min.x, clock.max.y + gap), vec2(all.width(), cards_h));
+        ruka = Rect::from_min_max(pos2(all.min.x, area.max.y + gap + retry_h), all.max);
+        columns = 4;
+    } else {
+        let side_x = all.max.x - (all.width() * 0.47).min(SIDEBAR_W);
+        let left_x = side_x - gap;
+        let bottom = all.max.y - retry_h;
+        if low {
+            clock = Rect::from_min_max(all.min, pos2(left_x, all.min.y + clock_h));
+            area = Rect::from_min_max(pos2(all.min.x, clock.max.y + gap), pos2(left_x, bottom));
+            ruka = Rect::from_min_max(pos2(side_x, all.min.y), all.max);
+        } else {
+            clock = Rect::from_min_max(pos2(side_x, all.min.y), pos2(all.max.x, all.min.y + clock_h));
+            area = Rect::from_min_max(all.min, pos2(left_x, bottom));
+            ruka = Rect::from_min_max(pos2(side_x, clock.max.y + gap), all.max);
+        }
+        columns = 2;
+    }
+    let rows = 4 / columns;
+    let size = vec2(
+        (area.width() - gap * (columns - 1) as f32) / columns as f32,
+        (area.height() - gap * (rows - 1) as f32) / rows as f32,
+    );
+    let cards = std::array::from_fn(|i| {
+        let step = vec2((i % columns) as f32, (i / columns) as f32) * (size + vec2(gap, gap));
+        Rect::from_min_size(area.min + step, size)
+    });
+    let retry = Rect::from_min_size(pos2(area.min.x, area.max.y + gap), vec2(area.width(), RETRY_H));
+    Arranged { clock, cards, retry, ruka }
+}
+
+/// Cards this small use smaller text and leave out the device name.
+fn is_small(card: Rect) -> bool {
+    card.width() < 190.0 || card.height() < 170.0
 }
 
 impl App {
@@ -322,11 +366,25 @@ impl App {
         }
     }
 
-    fn sidebar(&mut self, ui: &mut egui::Ui, painter: &Painter, sidebar: Rect) {
-        let clock = Rect::from_min_size(sidebar.min, vec2(sidebar.width(), CLOCK_H));
-        paint_clock(painter, clock);
+    /// The switch in the clock bar. Closing the panel ends all of its WebView2 processes, which
+    /// is nearly all the memory the app uses. The chat session is on disk, so it survives.
+    fn ruka_switch(&mut self, ui: &mut egui::Ui, painter: &Painter, clock: Rect, frame: &eframe::Frame) {
+        let label = if self.panel.is_some() { "Matikan" } else { "Nyalakan" };
+        let text = painter.layout_no_wrap(label.to_owned(), bold(11.0), PINK);
+        let size = text.size();
+        let rect = Rect::from_min_max(pos2(clock.max.x - size.x - 24.0, clock.min.y), clock.max);
+        let resp = ui.interact(rect, ui.scope_id().with("ruka_switch"), Sense::click());
+        let color = if resp.hovered() { TEXT } else { PINK };
+        if resp.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        painter.galley_with_override_text_color(rect.center() - size * 0.5, text, color);
+        if resp.clicked() && self.panel.take().is_none() {
+            self.open_panel(frame);
+        }
+    }
 
-        let area = Rect::from_min_max(pos2(sidebar.min.x, clock.max.y + 10.0), sidebar.max);
+    fn ruka(&mut self, ui: &mut egui::Ui, painter: &Painter, area: Rect) {
         if let Some(panel) = &mut self.panel {
             panel.set_rect(area, ui.ctx().pixels_per_point());
             return;
@@ -337,6 +395,9 @@ impl App {
             ui.add_space(6.0);
             if let Some(error) = &self.waifu_error {
                 ui.label(egui::RichText::new(error).color(RED));
+                ui.add_space(6.0);
+            } else {
+                ui.label(egui::RichText::new("Ruka sedang dimatikan supaya hemat RAM.").color(TEXT));
                 ui.add_space(6.0);
             }
             if let Some(url) = &self.waifu_url {
@@ -350,13 +411,13 @@ impl App {
 fn paint_clock(painter: &Painter, rect: Rect) {
     painter.rect_filled(
         rect,
-        CornerRadius::same(6),
-        Color32::from_rgba_unmultiplied(30, 20, 40, 180),
+        CornerRadius::same(12),
+        CARD,
     );
     painter.rect_stroke(
         rect,
-        CornerRadius::same(6),
-        Stroke::new(1.0, Color32::from_rgb(100, 70, 130)),
+        CornerRadius::same(12),
+        Stroke::new(1.0, CARD_BORDER),
         StrokeKind::Inside,
     );
     // WIB = UTC+7
@@ -365,17 +426,17 @@ fn paint_clock(painter: &Painter, rect: Rect) {
         rect.center(),
         Align2::CENTER_CENTER,
         format!("{:02}:{:02}", minutes / 60, minutes % 60),
-        FontId::proportional(24.0),
-        Color32::WHITE,
+        FontId::proportional(rect.height() * 0.66),
+        TEXT,
     );
 }
 
 fn paint_background(painter: &Painter, rect: Rect) {
     let mut mesh = egui::Mesh::default();
     mesh.colored_vertex(rect.left_top(), BG_TOP);
-    mesh.colored_vertex(rect.right_top(), BG_TOP_RIGHT);
+    mesh.colored_vertex(rect.right_top(), BG_TOP);
     mesh.colored_vertex(rect.left_bottom(), BG_BOTTOM);
-    mesh.colored_vertex(rect.right_bottom(), BG_BOTTOM_RIGHT);
+    mesh.colored_vertex(rect.right_bottom(), BG_BOTTOM);
     mesh.add_triangle(0, 1, 2);
     mesh.add_triangle(1, 3, 2);
     painter.add(Shape::mesh(mesh));
@@ -394,8 +455,8 @@ fn paint_petals(painter: &Painter, rect: Rect, t: f32) {
         let x = rect.min.x + base_x * rect.width() + (t * 0.45 + fi * 1.7).sin() * 12.0;
         let size = 2.6 + 2.2 * (fi * 0.37).fract();
         let rot = t * 0.35 + fi * 1.3;
-        let alpha = (26.0 + 26.0 * (fi * 0.53).fract()) as u8;
-        let color = Color32::from_rgba_unmultiplied(255, 150, 195, alpha);
+        let alpha = (60.0 + 50.0 * (fi * 0.53).fract()) as u8;
+        let color = Color32::from_rgba_unmultiplied(245, 143, 174, alpha);
         let mut pts = Vec::with_capacity(8);
         for k in 0..8 {
             let a = k as f32 / 8.0 * std::f32::consts::TAU;
@@ -481,7 +542,7 @@ fn paint_card(painter: &Painter, rect: Rect) -> Rect {
         Stroke::new(1.0, CARD_BORDER),
         StrokeKind::Inside,
     );
-    rect.shrink(17.0)
+    rect.shrink(if is_small(rect) { 11.0 } else { 17.0 })
 }
 
 /// Paints the title on the left and an optional dim device name on the right.
@@ -550,22 +611,24 @@ fn paint_temp_card(
     history: &VecDeque<f32>,
 ) {
     let inner = paint_card(painter, rect);
-    let short_name = device_name.map(short_device_name);
+    let small = is_small(rect);
+    let (value_y, number, unit, spark_h) = if small { (17.0, 32.0, 13.0, 16.0) } else { (31.0, 46.0, 17.0, 28.0) };
+    let short_name = device_name.filter(|_| !small).map(short_device_name);
     paint_card_header(painter, inner, label, short_name.as_deref());
 
-    let spark = Rect::from_min_max(pos2(inner.min.x, inner.max.y - 28.0), inner.max);
+    let spark = Rect::from_min_max(pos2(inner.min.x, inner.max.y - spark_h), inner.max);
     match temp {
         Some(t) => {
             let level = sensors::temp_level(t);
             let color = level_color(level);
-            let origin = pos2(inner.min.x, inner.min.y + 31.0);
+            let origin = pos2(inner.min.x, inner.min.y + value_y);
             let (end_x, num_h) = paint_big_value(
                 painter,
                 origin,
                 &format!("{t:.0}"),
                 "°C",
-                46.0,
-                17.0,
+                number,
+                unit,
                 color,
                 TEXT_DIM,
                 inner.width(),
@@ -601,10 +664,10 @@ fn paint_temp_card(
         }
         None => {
             painter.text(
-                pos2(inner.min.x, inner.min.y + 38.0),
+                pos2(inner.min.x, inner.min.y + value_y),
                 Align2::LEFT_TOP,
                 "—",
-                bold(42.0),
+                bold(number),
                 TEXT_MUTED,
             );
             paint_sparkline(painter, spark, &VecDeque::new(), TEXT_MUTED);
@@ -650,16 +713,18 @@ fn paint_battery_card(painter: &Painter, rect: Rect, battery: &Battery) {
     let inner = paint_card(painter, rect);
     paint_card_header(painter, inner, "バッテリー", None);
 
+    let small = is_small(rect);
+    let (value_y, number, unit) = if small { (17.0, 32.0, 13.0) } else { (31.0, 46.0, 18.0) };
     let color = level_color(sensors::battery_level(battery.percent));
     match battery.percent {
         Some(percent) => {
             paint_big_value(
                 painter,
-                pos2(inner.min.x, inner.min.y + 31.0),
+                pos2(inner.min.x, inner.min.y + value_y),
                 &format!("{percent}"),
                 "%",
-                46.0,
-                18.0,
+                number,
+                unit,
                 color,
                 TEXT_DIM,
                 inner.width(),
@@ -667,10 +732,10 @@ fn paint_battery_card(painter: &Painter, rect: Rect, battery: &Battery) {
         }
         None => {
             painter.text(
-                pos2(inner.min.x, inner.min.y + 38.0),
+                pos2(inner.min.x, inner.min.y + value_y),
                 Align2::LEFT_TOP,
                 "—",
-                bold(42.0),
+                bold(number),
                 TEXT_MUTED,
             );
         }
@@ -681,15 +746,20 @@ fn paint_battery_card(painter: &Painter, rect: Rect, battery: &Battery) {
     } else {
         TEXT_DIM
     };
-    painter.text(
-        pos2(inner.min.x, inner.max.y - 37.0),
-        Align2::LEFT_TOP,
-        battery.label(),
-        FontId::proportional(12.5),
-        sub_color,
-    );
-    let bar = Rect::from_min_max(pos2(inner.min.x, inner.max.y - 14.0), inner.max);
-    paint_battery_bar(painter, bar, battery.percent, color);
+    // In low cards there is only room for the number and the bar, in the lowest only the number.
+    if inner.height() >= 84.0 {
+        painter.text(
+            pos2(inner.min.x, inner.max.y - 18.0),
+            Align2::LEFT_BOTTOM,
+            battery.label(),
+            FontId::proportional(if small { 11.0 } else { 12.5 }),
+            sub_color,
+        );
+    }
+    if inner.height() >= 74.0 {
+        let bar = Rect::from_min_max(pos2(inner.min.x, inner.max.y - 14.0), inner.max);
+        paint_battery_bar(painter, bar, battery.percent, color);
+    }
 }
 
 fn paint_battery_bar(painter: &Painter, area: Rect, percent: Option<u8>, color: Color32) {
@@ -768,7 +838,8 @@ fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([960.0, 640.0])
-            .with_min_inner_size([820.0, 600.0])
+            // Small enough to snap to a quarter of the screen.
+            .with_min_inner_size([560.0, 300.0])
             .with_title("Waifu Dashboard"),
         // Webview hanya bisa ditempel ke jendela X11, jadi di Wayland lewat XWayland.
         #[cfg(target_os = "linux")]
@@ -783,8 +854,41 @@ fn main() -> eframe::Result {
         options,
         Box::new(|cc| {
             install_fonts(&cc.egui_ctx);
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            cc.egui_ctx.set_theme(egui::Theme::Light);
             Ok(Box::new(App::new(cc)))
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn everything_fits_in_every_window_size() {
+        // Default, half and quarter of both a 1280x800 and a 1344x840 screen, maximized, the
+        // bottom half, both sides of each limit, and the smallest window allowed.
+        for (w, h) in [
+            (960.0, 640.0), (640.0, 768.0), (640.0, 368.0), (672.0, 808.0), (672.0, 388.0), (1280.0, 768.0),
+            (1280.0, 368.0), (799.0, 520.0), (799.0, 519.0), (800.0, 520.0), (800.0, 519.0), (560.0, 300.0),
+        ] {
+            for with_retry in [false, true] {
+                let window = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+                let at = arrange(window, with_retry);
+                let mut parts = vec![at.clock, at.ruka];
+                parts.extend(at.cards);
+                if with_retry {
+                    parts.push(at.retry);
+                }
+                for (i, a) in parts.iter().enumerate() {
+                    assert!(window.contains_rect(*a), "{w}x{h}: {a:?} keluar jendela");
+                    for b in &parts[i + 1..] {
+                        assert!(!a.shrink(1.0).intersects(b.shrink(1.0)), "{w}x{h}: {a:?} menimpa {b:?}");
+                    }
+                }
+                assert!(at.cards.iter().all(|c| c.width() >= 125.0 && c.height() >= 85.0), "{w}x{h}: kartu {:?}", at.cards[0]);
+                assert!(at.ruka.width() >= 250.0 && at.ruka.height() >= 250.0, "{w}x{h}: Ruka {:?}", at.ruka);
+            }
+        }
+    }
 }
